@@ -9,5 +9,5 @@ next-env.d.ts
 .vercel/
 .DS_Store
 
-# Signed Shortcut builds (regenerate with shortcut/build_shortcut.py)
-shortcut/*.shortcut
+# Unsigned Shortcut builds (the signed shortcut/Sync Health.shortcut is committed)
+shortcut/*.unsigned.shortcut

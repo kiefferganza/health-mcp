@@ -26,7 +26,7 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 
 ## Ready-made file
 
-`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (gitignored, rebuild it with the commands below). It sends steps, heart rate and sleep. Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
+`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (committed; it holds only a placeholder token, and you can rebuild it with the commands below). It sends steps, heart rate and sleep. Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
 
 ```bash
 /usr/bin/python3 shortcut/build_shortcut.py --out /tmp/unsigned.shortcut

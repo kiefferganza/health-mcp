@@ -28,14 +28,14 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 
 ## Ready-made file
 
-`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (committed; it holds only a placeholder token, and you can rebuild it with the commands below). It sends steps, heart rate and sleep without looping over samples: for each field it joins every sample's value with `|` in one Combine Text action, and the server pairs the columns back up (`schemaVersion` 2, below). Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
+`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (committed; it holds only placeholders for the token and the ingest URL, and you can rebuild it with the commands below). It sends steps, heart rate and sleep without looping over samples: for each field it joins every sample's value with `|` in one Combine Text action, and the server pairs the columns back up (`schemaVersion` 2, below). Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
 
 ```bash
 /usr/bin/python3 shortcut/build_shortcut.py --out /tmp/unsigned.shortcut
 shortcuts sign --mode anyone --input /tmp/unsigned.shortcut --output "shortcut/Sync Health.shortcut"
 ```
 
-On import, the iPhone asks for your `INGEST_TOKEN`. After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** and **Source is Zepp**; if the Source row is blank, pick Zepp from its list.
+On import, the iPhone asks for your `INGEST_TOKEN` and your ingest URL (`https://<your-app>.vercel.app/api/ingest`). After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** and **Source is Zepp**; if the Source row is blank, pick Zepp from its list.
 
 ## Building it by hand
 

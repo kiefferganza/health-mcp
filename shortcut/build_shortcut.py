@@ -170,7 +170,7 @@ def columns_json(ids: dict) -> list:
 
 
 def build(url: str) -> dict:
-    token_id, now_id, start_id, payload_id, response_id = (new_id() for _ in range(5))
+    token_id, url_id, now_id, start_id, payload_id, response_id = (new_id() for _ in range(6))
 
     start = [prop("Start Date"), iso_date()]
     end = [prop("End Date"), iso_date()]
@@ -197,10 +197,11 @@ def build(url: str) -> dict:
             WFCommentActionText=(
                 "Sync Health: sends the last 7 days of Zepp steps, heart rate and sleep from Apple Health "
                 "to health-mcp. Resending overlapping days is harmless. Workouts are not sent yet; see "
-                "docs/shortcut.md. The next action holds your INGEST_TOKEN (asked for on import)."
+                "docs/shortcut.md. The next two actions hold your INGEST_TOKEN and ingest URL (asked for on import)."
             ),
         ),
         action("gettext", UUID=token_id, WFTextActionText=TOKEN_PLACEHOLDER),
+        action("gettext", UUID=url_id, WFTextActionText=url),
         action("date", UUID=now_id, WFDateActionMode="Current Date"),
         action(
             "adjustdate",
@@ -216,7 +217,7 @@ def build(url: str) -> dict:
         action(
             "downloadurl",
             UUID=response_id,
-            WFURL=url,
+            WFURL=token_string(output_ref(url_id, "Text")),
             WFHTTPMethod="POST",
             WFHTTPBodyType="File",
             WFRequestVariable=attachment(output_ref(payload_id, "Text")),
@@ -235,7 +236,9 @@ def build(url: str) -> dict:
         ),
     ]
 
-    token_index = next(i for i, a in enumerate(actions) if a["WFWorkflowActionParameters"].get("UUID") == token_id)
+    def index_of(uuid: str) -> int:
+        return next(i for i, a in enumerate(actions) if a["WFWorkflowActionParameters"].get("UUID") == uuid)
+
     return {
         "WFWorkflowName": "Sync Health",
         "WFWorkflowActions": actions,
@@ -245,12 +248,19 @@ def build(url: str) -> dict:
         "WFWorkflowIcon": {"WFWorkflowIconGlyphNumber": 59836, "WFWorkflowIconStartColor": 4282601983},
         "WFWorkflowImportQuestions": [
             {
-                "ActionIndex": token_index,
+                "ActionIndex": index_of(token_id),
                 "Category": "Parameter",
                 "Parameter": "WFTextActionText",
                 "DefaultValue": TOKEN_PLACEHOLDER,
                 "Text": "Paste your INGEST_TOKEN (the value set in Vercel). It is sent as the Bearer token to /api/ingest.",
-            }
+            },
+            {
+                "ActionIndex": index_of(url_id),
+                "Category": "Parameter",
+                "Parameter": "WFTextActionText",
+                "DefaultValue": url,
+                "Text": "Paste your ingest URL, e.g. https://<your-app>.vercel.app/api/ingest",
+            },
         ],
         "WFWorkflowInputContentItemClasses": [],
         "WFWorkflowOutputContentItemClasses": [],

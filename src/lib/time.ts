@@ -21,3 +21,12 @@ export function parseInstant(s: string): Instant | null {
 export function localDateOf(at: Date, offsetMin: number): string {
   return new Date(at.getTime() + offsetMin * 60_000).toISOString().slice(0, 10);
 }
+
+/** ISO 8601 string for an instant, written in the given UTC offset (e.g. 2026-12-17T03:00:00+08:00). */
+export function formatInstant(at: Date, offsetMin: number): string {
+  const local = new Date(at.getTime() + offsetMin * 60_000).toISOString().slice(0, 19);
+  const abs = Math.abs(offsetMin);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${local}${offsetMin < 0 ? "-" : "+"}${hh}:${mm}`;
+}

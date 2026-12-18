@@ -114,14 +114,15 @@ const envelope = z.object({
 /**
  * Accepts a metric either as a list of objects or, as the Shortcut sends it, as an object of
  * "|"-joined columns ({ start: "a|b", value: "1|2" }), which is zipped into a list of objects.
+ * A blank column (for example a source Shortcuts leaves empty for sleep) is ignored.
  * Columns of different lengths cannot be paired up, so every item counts as skipped.
  */
 function toItems(raw: unknown): { items: unknown[]; unpaired: number } {
   if (Array.isArray(raw)) return { items: raw, unpaired: 0 };
   if (!raw || typeof raw !== "object") return { items: [], unpaired: 0 };
   const columns = Object.entries(raw as Record<string, unknown>)
-    .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-    .map(([key, text]) => [key, text.trim() === "" ? [] : text.split("|").map((v) => v.trim())] as const);
+    .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "")
+    .map(([key, text]) => [key, text.split("|").map((v) => v.trim())] as const);
   if (columns.length === 0) return { items: [], unpaired: 0 };
   const lengths = columns.map(([, values]) => values.length);
   const longest = Math.max(...lengths);

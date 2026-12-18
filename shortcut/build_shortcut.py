@@ -84,8 +84,13 @@ def dict_field(items) -> dict:
 
 # ---- Health ------------------------------------------------------------------------------------
 
-def find_health_samples(uuid_: str, health_type: str, days: int = 7, limit: "int | None" = None) -> dict:
+def find_health_samples(
+    uuid_: str, health_type: str, days: int = 7, limit: "int | None" = None, zepp_only: bool = True
+) -> dict:
     """Find Health Samples: Type is <type>, Start Date is in the last <days> days, Source is Zepp.
+
+    zepp_only=False drops the Source row: Shortcuts reports no source for sleep samples, so the
+    filter would return nothing.
 
     With a limit, the newest samples are kept (sorted latest first); otherwise oldest first, no limit.
     """
@@ -94,6 +99,32 @@ def find_health_samples(uuid_: str, health_type: str, days: int = 7, limit: "int
         if limit
         else {"WFContentItemSortOrder": "Oldest First", "WFContentItemLimitEnabled": False}
     )
+    filters = [
+        {
+            "Bounded": True,
+            "Operator": 4,
+            "Property": "Type",
+            "Removable": False,
+            "Values": {"Enumeration": {"Value": health_type, "WFSerializationType": "WFStringSubstitutableState"}},
+        },
+        {
+            "Bounded": True,
+            "Operator": 1001,  # is in the last
+            "Property": "Start Date",
+            "Removable": True,
+            "Values": {"Number": str(days), "Unit": 16},  # 16 = days (NSCalendarUnitDay)
+        },
+    ]
+    if zepp_only:
+        filters.append(
+            {
+                "Bounded": True,
+                "Operator": 4,
+                "Property": "Source",
+                "Removable": True,
+                "Values": {"String": "Zepp", "Unit": 4},
+            }
+        )
     return action(
         "filter.health.quantity",
         UUID=uuid_,
@@ -101,31 +132,7 @@ def find_health_samples(uuid_: str, health_type: str, days: int = 7, limit: "int
             "Value": {
                 "WFActionParameterFilterPrefix": 1,
                 "WFContentPredicateBoundedDate": False,
-                "WFActionParameterFilterTemplates": [
-                    {
-                        "Bounded": True,
-                        "Operator": 4,
-                        "Property": "Type",
-                        "Removable": False,
-                        "Values": {
-                            "Enumeration": {"Value": health_type, "WFSerializationType": "WFStringSubstitutableState"}
-                        },
-                    },
-                    {
-                        "Bounded": True,
-                        "Operator": 1001,  # is in the last
-                        "Property": "Start Date",
-                        "Removable": True,
-                        "Values": {"Number": str(days), "Unit": 16},  # 16 = days (NSCalendarUnitDay)
-                    },
-                    {
-                        "Bounded": True,
-                        "Operator": 4,
-                        "Property": "Source",
-                        "Removable": True,
-                        "Values": {"String": "Zepp", "Unit": 4},
-                    },
-                ],
+                "WFActionParameterFilterTemplates": filters,
             },
             "WFSerializationType": "WFContentPredicateTableTemplate",
         },
@@ -149,16 +156,19 @@ def column(find_id: str, aggr: list) -> tuple[dict, str]:
     )
 
 
-def metric_block(health_type: str, columns, days: int = 7, limit: "int | None" = None) -> tuple[list, dict]:
+def metric_block(
+    health_type: str, columns, days: int = 7, limit: "int | None" = None, zepp_only: bool = True
+) -> tuple[list, dict]:
     """Find samples, then one Combine Text per column. No per-sample loop, so it stays fast.
 
     columns: (json_key, aggrandizements). Returns (actions, {json_key: combine uuid}).
     """
     find_id = new_id()
-    scope = f"the newest {limit} Zepp samples from the last {days} days" if limit else f"Zepp samples from the last {days} days"
+    source = "Zepp samples" if zepp_only else "samples from any source (Shortcuts reports none for sleep)"
+    scope = f"the newest {limit} {source} from the last {days} days" if limit else f"{source} from the last {days} days"
     acts = [
         action("comment", WFCommentActionText=f"{health_type}: {scope}, one |-joined column per field."),
-        find_health_samples(find_id, health_type, days, limit),
+        find_health_samples(find_id, health_type, days, limit, zepp_only),
     ]
     ids = {}
     for key, aggr in columns:
@@ -188,7 +198,7 @@ def build(url: str) -> dict:
     # Heart rate is capped: 7 days of it stalls the phone. The server only replaces stored heart rate
     # from the earliest sample sent, so the older days are kept.
     heart, heart_ids = metric_block("Heart Rate", [("start", start), ("value", value)], days=2, limit=1500)
-    sleep, sleep_ids = metric_block("Sleep", [("start", start), ("end", end), ("stage", value)])
+    sleep, sleep_ids = metric_block("Sleep", [("start", start), ("end", end), ("stage", value)], zepp_only=False)
 
     now_iso = output_ref(now_id, "Date", [iso_date()])
     payload = token_string(

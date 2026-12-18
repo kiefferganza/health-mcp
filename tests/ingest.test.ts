@@ -155,6 +155,20 @@ describe("POST /api/ingest", () => {
     expect(rows.filter((r) => r.metric === "steps").map((r) => r.value).sort()).toEqual([500, 700]);
   });
 
+  it("sleep columns parse when the source column is blank", async () => {
+    const b = fixture();
+    b.schemaVersion = 2;
+    b.sleep = {
+      start: "2026-12-16T23:30:00+08:00|2026-12-17T01:00:00+08:00",
+      end: "2026-12-17T01:00:00+08:00|2026-12-17T02:00:00+08:00",
+      stage: "Core|REM",
+      source: "",
+    };
+    const body = await (await ingest(b)).json();
+    expect(body.skipped.sleep).toBe(0);
+    expect(body.accepted.sleep).toBe(2);
+  });
+
   it("list columns of different lengths skip that metric", async () => {
     const b = fixture();
     b.steps = { start: "2026-12-16T09:00:00+08:00|2026-12-16T18:00:00+08:00", end: "2026-12-16T09:10:00+08:00", value: "500|700" };

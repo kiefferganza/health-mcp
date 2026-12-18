@@ -37,7 +37,7 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 shortcuts sign --mode anyone --input /tmp/unsigned.shortcut --output "shortcut/Sync Health.shortcut"
 ```
 
-On import, the iPhone asks for your `INGEST_TOKEN` and your ingest URL (`https://<your-app>.vercel.app/api/ingest`). After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** (2 days for heart rate, which is also sorted latest first with a limit of 1500) and **Source is Zepp**; if the Source row is blank, pick Zepp from its list.
+On import, the iPhone asks for your `INGEST_TOKEN` and your ingest URL (`https://<your-app>.vercel.app/api/ingest`). After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** (2 days for heart rate, which is also sorted latest first with a limit of 1500) and, for steps and heart rate, **Source is Zepp**; if the Source row is blank, pick Zepp from its list. The sleep action has no Source row: Shortcuts reports no source for sleep samples, so "Source is Zepp" returns nothing. Sleep from other apps (for example an iPhone sleep schedule) is therefore sent too.
 
 ## Building it by hand
 

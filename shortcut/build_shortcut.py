@@ -36,13 +36,6 @@ def output_ref(uuid_: str, name: str, aggr=None) -> dict:
     return ref
 
 
-def repeat_item(aggr=None) -> dict:
-    ref = {"Type": "Variable", "VariableName": "Repeat Item"}
-    if aggr:
-        ref["Aggrandizements"] = aggr
-    return ref
-
-
 def prop(name: str) -> dict:
     return {"Type": "WFPropertyVariableAggrandizement", "PropertyName": name}
 
@@ -78,7 +71,7 @@ def token_string(*parts) -> dict:
 
 
 def dict_field(items) -> dict:
-    """items: (key, value_token_string, item_type) with item_type 0 = Text, 3 = Number."""
+    """items: (key, value_token_string, item_type) with item_type 0 = Text."""
     return {
         "Value": {
             "WFDictionaryFieldValueItems": [
@@ -134,51 +127,68 @@ def find_health_samples(uuid_: str, health_type: str) -> dict:
     )
 
 
-def metric_block(health_type: str, fields) -> tuple[list, str]:
-    """Find samples, turn each into a dictionary, join them with commas. Returns (actions, combine uuid)."""
-    find_id, group, results_id, combine_id = new_id(), new_id(), new_id(), new_id()
-    acts = [
-        action("comment", WFCommentActionText=f"{health_type}: Zepp samples from the last 7 days, as JSON objects."),
-        find_health_samples(find_id, health_type),
-        action(
-            "repeat.each",
-            GroupingIdentifier=group,
-            WFControlFlowMode=0,
-            WFInput=attachment(output_ref(find_id, "Health Samples")),
-        ),
-        action("dictionary", UUID=new_id(), WFItems=dict_field(fields)),
-        action("repeat.each", UUID=results_id, GroupingIdentifier=group, WFControlFlowMode=2),
+def column(find_id: str, aggr: list) -> tuple[dict, str]:
+    """Combine Text over one property of every sample, joined with "|". Returns (action, uuid)."""
+    combine_id = new_id()
+    return (
         action(
             "text.combine",
             UUID=combine_id,
             WFTextSeparator="Custom",
-            WFTextCustomSeparator=",",
-            text=attachment(output_ref(results_id, "Repeat Results")),
+            WFTextCustomSeparator="|",
+            text=attachment(output_ref(find_id, "Health Samples", aggr)),
         ),
+        combine_id,
+    )
+
+
+def metric_block(health_type: str, columns) -> tuple[list, dict]:
+    """Find samples, then one Combine Text per column. No per-sample loop, so it stays fast.
+
+    columns: (json_key, aggrandizements). Returns (actions, {json_key: combine uuid}).
+    """
+    find_id = new_id()
+    acts = [
+        action("comment", WFCommentActionText=f"{health_type}: Zepp samples from the last 7 days, one |-joined column per field."),
+        find_health_samples(find_id, health_type),
     ]
-    return acts, combine_id
+    ids = {}
+    for key, aggr in columns:
+        act, combine_id = column(find_id, aggr)
+        acts.append(act)
+        ids[key] = combine_id
+    return acts, ids
+
+
+def columns_json(ids: dict) -> list:
+    """Token-string parts for {"key":"<combined>",...}."""
+    parts: list = ["{"]
+    for i, (key, combine_id) in enumerate(ids.items()):
+        parts += [("," if i else "") + f'"{key}":"', output_ref(combine_id, "Combined Text"), '"']
+    parts.append("}")
+    return parts
 
 
 def build(url: str) -> dict:
     token_id, now_id, start_id, payload_id, response_id = (new_id() for _ in range(5))
 
-    start = token_string(repeat_item([prop("Start Date"), iso_date()]))
-    end = token_string(repeat_item([prop("End Date"), iso_date()]))
-    number_value = token_string(repeat_item([prop("Value")]))
+    start = [prop("Start Date"), iso_date()]
+    end = [prop("End Date"), iso_date()]
+    value = [prop("Value")]
 
-    steps, steps_id = metric_block("Steps", [("start", start, 0), ("end", end, 0), ("value", number_value, 3)])
-    heart, heart_id = metric_block("Heart Rate", [("start", start, 0), ("value", number_value, 3)])
-    sleep, sleep_id = metric_block("Sleep", [("start", start, 0), ("end", end, 0), ("stage", number_value, 0)])
+    steps, steps_ids = metric_block("Steps", [("start", start), ("end", end), ("value", value)])
+    heart, heart_ids = metric_block("Heart Rate", [("start", start), ("value", value)])
+    sleep, sleep_ids = metric_block("Sleep", [("start", start), ("end", end), ("stage", value)])
 
     now_iso = output_ref(now_id, "Date", [iso_date()])
     payload = token_string(
-        '{"schemaVersion":1,"sentAt":"', now_iso,
+        '{"schemaVersion":2,"sentAt":"', now_iso,
         '","window":{"start":"', output_ref(start_id, "Adjusted Date", [iso_date()]),
         '","end":"', now_iso,
-        '"},"steps":[', output_ref(steps_id, "Combined Text"),
-        '],"heartRate":[', output_ref(heart_id, "Combined Text"),
-        '],"sleep":[', output_ref(sleep_id, "Combined Text"),
-        "]}",
+        '"},"steps":', *columns_json(steps_ids),
+        ',"heartRate":', *columns_json(heart_ids),
+        ',"sleep":', *columns_json(sleep_ids),
+        "}",
     )
 
     actions = [

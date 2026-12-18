@@ -20,8 +20,8 @@ Clerk's dashboard menu names change from time to time. If a step below doesn't m
 1. Create an application at [clerk.com](https://clerk.com) (Free plan). Any sign-in method works; email is simplest.
 2. **Lock it to you.** Sign up once with your own account, then in *Configure → Restrictions* turn on **Restricted** mode (or an allowlist with only your email) so nobody else can create an account.
 3. Copy your user id from *Users → your user* (`user_...`). This is `OWNER_USER_ID`. The server rejects every other user even if one slips through Clerk.
-4. In *Configure → OAuth applications*, turn on **Dynamic client registration**. Claude registers itself as an OAuth client this way.
-5. In the dashboard's MCP section, add an MCP server for your app. This turns on the `aud` claim in access tokens, which the server checks.
+4. **Turn on audience claims (required).** Open *Agents → MCP servers*, select *Add MCP server* (or *Get started*), enter `https://<your-app>.vercel.app/mcp` in **MCP URL** (no trailing slash, exactly the value of `MCP_RESOURCE_URL`) and select *Add server*. Adding the first MCP server makes Clerk put an `aud` claim in access tokens; without it every token is rejected and Vercel logs "an OAuth token was rejected because its aud claim is missing". Then open *OAuth applications → Settings* and check **Include Audience** is on.
+5. **Let Claude register itself.** In *OAuth applications → Settings → Client onboarding*, turn on **Publish DCR support** (dynamic client registration), and set **Default scopes for dynamic clients** to include `profile`.
 6. Copy `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (`pk_...`) and `CLERK_SECRET_KEY` (`sk_...`) from *API keys*.
 
 ## 3. Hosting (Vercel)
@@ -58,7 +58,7 @@ Clerk's dashboard menu names change from time to time. If a step below doesn't m
 
 1. In claude.ai: *Settings → Connectors → Add custom connector*.
 2. Name: `Health`. URL: `https://<your-app>.vercel.app/mcp`. Leave the OAuth client fields empty (Claude uses dynamic registration).
-3. Click *Connect* and sign in with your Clerk account.
+3. Click *Connect* and sign in with your Clerk account. If you connected before audience claims were on, disconnect and connect again: old tokens have no `aud` and keep failing.
 4. The connector then works in claude.ai, the desktop app, and the mobile app.
 
 ## 5. First data

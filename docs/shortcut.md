@@ -19,6 +19,8 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 }
 ```
 
+- Instead of a list of objects, a Metric can be an object of `|`-joined columns, which is what the ready-made Shortcut sends because it is much faster than a Repeat loop:
+  `"steps": { "start": "t1|t2", "end": "t1|t2", "value": "412|380" }`. Columns of different lengths are rejected for that Metric (counted as skipped). Numbers may use the phone's locale formatting (`1,234`, `64,5`).
 - Every date must be ISO 8601 **with** its offset. In Shortcuts use *Format Date → ISO 8601* with *Include ISO 8601 Time* on.
 - Sleep `stage` can be the value Shortcuts shows (`In Bed`, `Asleep`, `Core`, `Deep`, `REM`, `Awake`); the server normalises it.
 - A Metric you leave out or send as an empty list is left untouched on the server.
@@ -26,7 +28,7 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 
 ## Ready-made file
 
-`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (committed; it holds only a placeholder token, and you can rebuild it with the commands below). It sends steps, heart rate and sleep. Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
+`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (committed; it holds only a placeholder token, and you can rebuild it with the commands below). It sends steps, heart rate and sleep without looping over samples: for each field it joins every sample's value with `|` in one Combine Text action, and the server pairs the columns back up (`schemaVersion` 2, below). Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
 
 ```bash
 /usr/bin/python3 shortcut/build_shortcut.py --out /tmp/unsigned.shortcut

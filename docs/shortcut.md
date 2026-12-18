@@ -31,7 +31,7 @@ Create a new Shortcut called **Sync Health**.
 1. **Date** → *Adjust Date*: Current Date, subtract 7 days. Then *Get Start of Day*. Name it `WindowStart`.
 2. **Current Date**. Name it `Now`.
 3. For each Metric (Steps, Heart Rate, Sleep Analysis, Workouts):
-   1. *Find Health Samples* where **Type** is the Metric, **Start Date** is after `WindowStart`, **Source** is *Zepp*. Sort by Start Date, no limit.
+   1. *Find Health Samples* where **Type** is the Metric, **Start Date** is after `WindowStart`, **Source** is *Zepp*. Sort by Start Date, no limit. (The server replaces only samples strictly after the window start, matching this filter.)
    2. *Repeat with Each* sample:
       - *Format Date* the sample's Start Date (ISO 8601, include time) and, for everything except heart rate, its End Date.
       - *Dictionary* with the keys from the payload above. Values: the formatted dates; for steps and heart rate the sample's **Value** as a Number; for sleep the sample's **Value** as Text; for workouts the type, Duration (in seconds), Active Energy, Distance (metres), and Source.
@@ -52,7 +52,13 @@ Run it by hand once and check the notification: `accepted` counts above zero and
 
 ## Backfill
 
-Duplicate the Shortcut as **Backfill Health**, and replace step 1 with a fixed start date and step 2 with that date plus one month. Run it once per month of history, oldest first. Keep each run to about a month: the server accepts request bodies up to about 4.5 MB.
+Duplicate the Shortcut as **Backfill Health** and change three things:
+
+1. Step 1: `WindowStart` is a fixed date you pick (start of a day).
+2. Step 2: instead of the current date, `WindowEnd` is `WindowStart` plus 14 days. Use `WindowEnd` wherever the daily Shortcut uses `Now` (in `sentAt` and in `window.end`).
+3. Step 3.1: the filter is **Start Date is between `WindowStart` and `WindowEnd`**. Without the upper bound, every sample from `WindowStart` to today is sent, which is far too much.
+
+Run it once per two weeks of history, oldest first. Two weeks of per-minute heart rate plus steps is about 2 MB; the server accepts request bodies up to about 4.5 MB, so a full month can be rejected.
 
 ## Testing locally
 

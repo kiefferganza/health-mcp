@@ -53,6 +53,34 @@ describe("rederive", () => {
   });
 });
 
+describe("rederive coverage", () => {
+  beforeEach(resetDb);
+
+  it("rederive keeps rows between retained batch windows", async () => {
+    const early = fixture();
+    early.window = { start: "2026-12-01T00:00:00+08:00", end: "2026-12-05T00:00:00+08:00" };
+    early.steps = [{ start: "2026-12-02T10:00:00+08:00", end: "2026-12-02T10:10:00+08:00", value: 10 }];
+    early.heartRate = [];
+    early.sleep = [];
+    early.workouts = [];
+    await ingest(early);
+    // A row no retained batch covers, e.g. from a batch already pruned.
+    await testDb.insert(samples).values({
+      metric: "steps",
+      startAt: new Date("2026-12-08T02:00:00Z"),
+      endAt: new Date("2026-12-08T02:10:00Z"),
+      value: 77,
+      utcOffsetMin: 480,
+      localDate: "2026-12-08",
+    });
+    await ingest(fixture());
+    await rederiveAll(testDb);
+    const rows = await testDb.select().from(samples);
+    expect(rows.find((r) => r.value === 77)).toBeDefined();
+    expect(rows.find((r) => r.value === 10)).toBeDefined();
+  });
+});
+
 describe("retention", () => {
   beforeEach(resetDb);
 

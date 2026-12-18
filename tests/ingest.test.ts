@@ -68,6 +68,16 @@ describe("POST /api/ingest", () => {
     expect(rows.filter((r) => r.metric === "steps")).toHaveLength(2);
   });
 
+  it("a sample exactly at the window start survives a batch that does not resend it", async () => {
+    const b = fixture();
+    b.steps = [{ start: "2026-12-11T00:00:00+08:00", end: "2026-12-11T00:10:00+08:00", value: 33 }];
+    await ingest(b);
+    const next = fixture(); // same window start, the midnight sample not included
+    await ingest(next);
+    const rows = await testDb.select().from(samples);
+    expect(rows.find((r) => r.value === 33)).toBeDefined();
+  });
+
   it("empty metric array leaves that metric untouched", async () => {
     await ingest(fixture());
     const newer = fixture();

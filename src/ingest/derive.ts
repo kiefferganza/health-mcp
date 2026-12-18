@@ -1,10 +1,18 @@
-import { and, asc, between, eq, gte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, lte, sql, type AnyColumn } from "drizzle-orm";
 import type { Db } from "@/src/db/client";
 import { ingestBatches, samples, sleepSegments, workouts } from "@/src/db/schema";
 import { parsePayload, type Metric, type ParsedBatch, type SampleRow } from "./payload";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Executor = Db | Tx;
+
+type Window = NonNullable<ParsedBatch["window"]>;
+
+/**
+ * Rows a window covers. The start is exclusive: the Shortcut asks for samples strictly after the
+ * window start, so a sample at exactly that instant is not resent and must not be deleted.
+ */
+const inWindow = (column: AnyColumn, w: Window) => and(gt(column, w.start), lte(column, w.end));
 
 const CHUNK = 1000;
 function chunks<T>(rows: T[]): T[][] {
@@ -22,7 +30,7 @@ async function replaceSamples(
   if (window) {
     await tx
       .delete(samples)
-      .where(and(eq(samples.metric, metric), between(samples.startAt, window.start, window.end)));
+      .where(and(eq(samples.metric, metric), inWindow(samples.startAt, window)));
   }
   for (const part of chunks(rows)) {
     await tx
@@ -60,7 +68,7 @@ export async function deriveBatch(tx: Executor, batch: ParsedBatch): Promise<Rec
   if (batch.heartRate.length) await replaceSamples(tx, "heart_rate", batch.heartRate, window);
 
   if (batch.sleep.length) {
-    if (window) await tx.delete(sleepSegments).where(between(sleepSegments.startAt, window.start, window.end));
+    if (window) await tx.delete(sleepSegments).where(inWindow(sleepSegments.startAt, window));
     for (const part of chunks(batch.sleep)) {
       await tx
         .insert(sleepSegments)
@@ -75,7 +83,7 @@ export async function deriveBatch(tx: Executor, batch: ParsedBatch): Promise<Rec
   }
 
   if (batch.workouts.length) {
-    if (window) await tx.delete(workouts).where(between(workouts.startAt, window.start, window.end));
+    if (window) await tx.delete(workouts).where(inWindow(workouts.startAt, window));
     await tx
       .insert(workouts)
       .values(
@@ -113,28 +121,37 @@ export async function deriveBatch(tx: Executor, batch: ParsedBatch): Promise<Rec
   };
 }
 
-function earliestStart(batch: ParsedBatch): Date | null {
-  if (batch.window) return batch.window.start;
-  const starts = [...batch.steps, ...batch.heartRate, ...batch.sleep, ...batch.workouts].map((r) => r.start.at);
-  return starts.length ? new Date(Math.min(...starts.map((d) => d.getTime()))) : null;
+/** The span of time a batch speaks for: its window, or the span of its rows when it has none. */
+function coverage(batch: ParsedBatch): { from: Date; to: Date; inclusiveStart: boolean } | null {
+  if (batch.window) return { from: batch.window.start, to: batch.window.end, inclusiveStart: false };
+  let from = Infinity;
+  let to = -Infinity;
+  for (const r of [...batch.steps, ...batch.heartRate, ...batch.sleep, ...batch.workouts]) {
+    from = Math.min(from, r.start.at.getTime());
+    to = Math.max(to, r.start.at.getTime());
+  }
+  return from <= to ? { from: new Date(from), to: new Date(to), inclusiveStart: true } : null;
 }
 
 /**
- * Rebuilds the derived tables from the retained Ingest Batches, oldest first. Rows that start
- * before anything the retained batches cover are kept, since no batch can rebuild them.
- * Returns the number of batches replayed.
+ * Rebuilds the derived tables from the retained Ingest Batches, oldest first. Only rows inside
+ * some retained batch's coverage are cleared first; anything else (for example rows from batches
+ * already pruned) is kept, since no batch could rebuild it. Returns the number of batches replayed.
  */
 export async function rederiveAll(db: Db): Promise<number> {
   const stored = await db.select().from(ingestBatches).orderBy(asc(ingestBatches.receivedAt), asc(ingestBatches.id));
   const batches = stored.map((b) => parsePayload(b.payload));
-  const bounds = batches.map(earliestStart).filter((d): d is Date => d !== null);
-  if (bounds.length === 0) return 0;
-  const from = new Date(Math.min(...bounds.map((d) => d.getTime())));
 
   await db.transaction(async (tx) => {
-    await tx.delete(samples).where(gte(samples.startAt, from));
-    await tx.delete(sleepSegments).where(gte(sleepSegments.startAt, from));
-    await tx.delete(workouts).where(gte(workouts.startAt, from));
+    for (const batch of batches) {
+      const c = coverage(batch);
+      if (!c) continue;
+      const covered = (column: AnyColumn) =>
+        and(c.inclusiveStart ? gte(column, c.from) : gt(column, c.from), lte(column, c.to));
+      await tx.delete(samples).where(covered(samples.startAt));
+      await tx.delete(sleepSegments).where(covered(sleepSegments.startAt));
+      await tx.delete(workouts).where(covered(workouts.startAt));
+    }
     for (const batch of batches) await deriveBatch(tx, batch);
   });
   return batches.length;

@@ -15,6 +15,8 @@ Everything here runs on free tiers. Do the steps in order; each one produces a v
 
 ## 2. Auth (Clerk)
 
+Clerk's dashboard menu names change from time to time. If a step below doesn't match what you see, follow Clerk's own guide, [Build an MCP server](https://clerk.com/docs/nextjs/guides/ai/mcp/build-mcp-server), for the OAuth and MCP settings.
+
 1. Create an application at [clerk.com](https://clerk.com) (Free plan). Any sign-in method works; email is simplest.
 2. **Lock it to you.** Sign up once with your own account, then in *Configure → Restrictions* turn on **Restricted** mode (or an allowlist with only your email) so nobody else can create an account.
 3. Copy your user id from *Users → your user* (`user_...`). This is `OWNER_USER_ID`. The server rejects every other user even if one slips through Clerk.

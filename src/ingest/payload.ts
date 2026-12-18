@@ -34,7 +34,25 @@ export interface ParsedBatch {
   skipped: Record<Metric, number>;
 }
 
-const SLEEP_STAGES = ["awake", "core", "deep", "rem", "inBed", "asleepUnspecified"] as const;
+/** Maps stage names, as either this API or the Shortcuts app writes them, to the stored stage. */
+const SLEEP_STAGE_ALIASES: Record<string, string> = {
+  awake: "awake",
+  core: "core",
+  deep: "deep",
+  rem: "rem",
+  inbed: "inBed",
+  asleep: "asleepUnspecified",
+  asleepunspecified: "asleepUnspecified",
+  unspecified: "asleepUnspecified",
+};
+const sleepStage = z.string().transform((s, ctx) => {
+  const stage = SLEEP_STAGE_ALIASES[s.replace(/[\s_-]/g, "").toLowerCase()];
+  if (!stage) {
+    ctx.addIssue({ code: "custom", message: `unknown sleep stage: ${s}` });
+    return z.NEVER;
+  }
+  return stage;
+});
 
 const instant = z.string().transform((s, ctx) => {
   const parsed = parseInstant(s);
@@ -50,7 +68,7 @@ const stepItem = z.object({ start: instant, end: instant, value: finite.nonnegat
 const heartRateItem = z
   .object({ start: instant, end: instant.optional(), value: finite.positive() })
   .transform((h) => ({ start: h.start, end: h.end ?? h.start, value: h.value }));
-const sleepItem = z.object({ start: instant, end: instant, stage: z.enum(SLEEP_STAGES) });
+const sleepItem = z.object({ start: instant, end: instant, stage: sleepStage });
 const workoutItem = z
   .object({
     start: instant,

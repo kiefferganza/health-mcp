@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/ingest/route";
-import { ingestBatches, samples, workouts } from "@/src/db/schema";
+import { ingestBatches, samples, sleepSegments, workouts } from "@/src/db/schema";
 import { dumpDerived, resetDb, testDb } from "./helpers/db";
 
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -96,6 +96,22 @@ describe("POST /api/ingest", () => {
     const body = await (await ingest(b)).json();
     expect(body.skipped.heartRate).toBe(1);
     expect(body.accepted.heartRate).toBe(4);
+  });
+
+  it("sleep stages accept the names Shortcuts shows", async () => {
+    const b = fixture();
+    b.sleep = [
+      { start: "2026-12-16T23:00:00+08:00", end: "2026-12-17T07:10:00+08:00", stage: "In Bed" },
+      { start: "2026-12-16T23:10:00+08:00", end: "2026-12-17T00:00:00+08:00", stage: "Core" },
+      { start: "2026-12-17T00:00:00+08:00", end: "2026-12-17T01:00:00+08:00", stage: "REM" },
+      { start: "2026-12-17T01:00:00+08:00", end: "2026-12-17T02:00:00+08:00", stage: "Asleep" },
+      { start: "2026-12-17T02:00:00+08:00", end: "2026-12-17T02:10:00+08:00", stage: "Awake" },
+      { start: "2026-12-17T02:10:00+08:00", end: "2026-12-17T03:00:00+08:00", stage: "Deep" },
+    ];
+    const body = await (await ingest(b)).json();
+    expect(body.skipped.sleep).toBe(0);
+    const rows = await testDb.select().from(sleepSegments);
+    expect(rows.map((r) => r.stage).sort()).toEqual(["asleepUnspecified", "awake", "core", "deep", "inBed", "rem"]);
   });
 
   it("duplicate sample in one batch is stored once", async () => {

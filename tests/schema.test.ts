@@ -3,7 +3,7 @@ import { samples } from "@/src/db/schema";
 import { resetDb, testDb } from "./helpers/db";
 
 const row = {
-  metric: "steps",
+  metric: "steps" as const,
   startAt: new Date("2026-12-17T01:00:00Z"),
   endAt: new Date("2026-12-17T01:10:00Z"),
   value: 120,

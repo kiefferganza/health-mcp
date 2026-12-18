@@ -1,0 +1,132 @@
+import { z } from "zod";
+import { parseInstant, type Instant } from "@/src/lib/time";
+
+export type Metric = "steps" | "heartRate" | "sleep" | "workouts";
+export const METRICS: Metric[] = ["steps", "heartRate", "sleep", "workouts"];
+
+export interface SampleRow {
+  start: Instant;
+  end: Instant;
+  value: number;
+}
+export interface SleepRow {
+  start: Instant;
+  end: Instant;
+  stage: string;
+}
+export interface WorkoutRow {
+  start: Instant;
+  end: Instant;
+  type: string;
+  durationSec: number;
+  activeEnergyKcal: number | null;
+  distanceM: number | null;
+  extra: Record<string, unknown>;
+}
+
+export interface ParsedBatch {
+  schemaVersion: number;
+  window: { start: Date; end: Date } | null;
+  steps: SampleRow[];
+  heartRate: SampleRow[];
+  sleep: SleepRow[];
+  workouts: WorkoutRow[];
+  skipped: Record<Metric, number>;
+}
+
+const SLEEP_STAGES = ["awake", "core", "deep", "rem", "inBed", "asleepUnspecified"] as const;
+
+const instant = z.string().transform((s, ctx) => {
+  const parsed = parseInstant(s);
+  if (!parsed) {
+    ctx.addIssue({ code: "custom", message: `not an ISO 8601 timestamp with offset: ${s}` });
+    return z.NEVER;
+  }
+  return parsed;
+});
+const finite = z.number().finite();
+
+const stepItem = z.object({ start: instant, end: instant, value: finite.nonnegative() });
+const heartRateItem = z
+  .object({ start: instant, end: instant.optional(), value: finite.positive() })
+  .transform((h) => ({ start: h.start, end: h.end ?? h.start, value: h.value }));
+const sleepItem = z.object({ start: instant, end: instant, stage: z.enum(SLEEP_STAGES) });
+const workoutItem = z
+  .object({
+    start: instant,
+    end: instant,
+    type: z.string().min(1),
+    durationSec: finite.nonnegative(),
+    activeEnergyKcal: finite.nullish(),
+    distanceM: finite.nullish(),
+    source: z.string().optional(),
+  })
+  .passthrough();
+
+const envelope = z.object({
+  schemaVersion: z.number().int().catch(1),
+  window: z.object({ start: instant, end: instant }).nullish().catch(null),
+});
+
+function parseList<T>(
+  raw: unknown,
+  schema: z.ZodType<T>,
+  key: (row: T) => string,
+  keep: (row: T) => boolean = () => true,
+): { rows: T[]; skipped: number } {
+  if (!Array.isArray(raw)) return { rows: [], skipped: 0 };
+  const byKey = new Map<string, T>();
+  let skipped = 0;
+  for (const item of raw) {
+    const r = schema.safeParse(item);
+    if (!r.success || !keep(r.data)) {
+      skipped++;
+      continue;
+    }
+    byKey.set(key(r.data), r.data); // later duplicates win
+  }
+  return { rows: [...byKey.values()], skipped };
+}
+
+const t = (i: Instant) => i.at.toISOString();
+
+/** Parses a Shortcut payload leniently: bad items are counted as skipped, never thrown. */
+export function parsePayload(json: unknown): ParsedBatch {
+  const obj = (json && typeof json === "object" ? json : {}) as Record<string, unknown>;
+  const env = envelope.safeParse(obj);
+  const schemaVersion = env.success ? env.data.schemaVersion : 1;
+  const w = env.success ? env.data.window : null;
+
+  const steps = parseList(obj.steps, stepItem, (r) => `${t(r.start)}|${t(r.end)}`);
+  const heartRate = parseList(obj.heartRate, heartRateItem, (r) => `${t(r.start)}|${t(r.end)}`);
+  const sleep = parseList(obj.sleep, sleepItem, (r) => `${t(r.start)}|${t(r.end)}|${r.stage}`);
+  const workouts = parseList(
+    obj.workouts,
+    workoutItem,
+    (r) => `${t(r.start)}|${r.type}`,
+    (r) => r.source === undefined || r.source.toLowerCase() === "zepp",
+  );
+
+  return {
+    schemaVersion,
+    window: w ? { start: w.start.at, end: w.end.at } : null,
+    steps: steps.rows,
+    heartRate: heartRate.rows,
+    sleep: sleep.rows,
+    workouts: workouts.rows.map(({ start, end, type, durationSec, activeEnergyKcal, distanceM, source: _s, ...extra }) => ({
+      start,
+      end,
+      type,
+      durationSec: Math.round(durationSec),
+      activeEnergyKcal: activeEnergyKcal ?? null,
+      distanceM: distanceM ?? null,
+      extra,
+    })),
+    skipped: {
+      steps: steps.skipped,
+      heartRate: heartRate.skipped,
+      sleep: sleep.skipped,
+      workouts: workouts.skipped,
+    },
+  };
+}

@@ -12,3 +12,14 @@ export async function resetDb(): Promise<void> {
   const names = tables.map((t) => `"public"."${t.tablename}"`).join(", ");
   await testDb.execute(sql.raw(`truncate ${names} restart identity cascade`));
 }
+
+/** Every derived row, in a stable order, for comparing table state before and after an operation. */
+export async function dumpDerived() {
+  const q = (table: string, order: string) =>
+    testDb.execute(sql.raw(`select * from ${table} order by ${order}`));
+  return {
+    samples: await q("samples", "metric, start_at, end_at"),
+    sleep: await q("sleep_segments", "start_at, end_at, stage"),
+    workouts: await q("workouts", "start_at, type"),
+  };
+}

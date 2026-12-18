@@ -1,0 +1,121 @@
+import { readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it } from "vitest";
+import { POST } from "@/app/api/ingest/route";
+import { ingestBatches, samples, workouts } from "@/src/db/schema";
+import { dumpDerived, resetDb, testDb } from "./helpers/db";
+
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+
+type Batch = Record<string, any>;
+const fixture = (): Batch => JSON.parse(readFileSync("tests/fixtures/batch-v1.json", "utf8"));
+
+function ingest(body: unknown, token = "test-token") {
+  return POST(
+    new Request("http://localhost/api/ingest", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
+}
+
+describe("POST /api/ingest", () => {
+  beforeEach(resetDb);
+
+  it("rejects a wrong token with 401", async () => {
+    const res = await ingest(fixture(), "wrong");
+    expect(res.status).toBe(401);
+    expect(await testDb.select().from(ingestBatches)).toHaveLength(0);
+  });
+
+  it("rejects invalid JSON with 400", async () => {
+    const res = await ingest("{not json");
+    expect(res.status).toBe(400);
+    expect(await testDb.select().from(ingestBatches)).toHaveLength(0);
+  });
+
+  it("rejects a JSON body that is not an object with 400", async () => {
+    expect((await ingest("null")).status).toBe(400);
+    expect((await ingest("[1,2]")).status).toBe(400);
+    expect(await testDb.select().from(ingestBatches)).toHaveLength(0);
+  });
+
+  it("stores the batch and derives rows", async () => {
+    const res = await ingest(fixture());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.accepted).toEqual({ steps: 3, heartRate: 4, sleep: 6, workouts: 1 });
+    expect(body.skipped).toEqual({ steps: 0, heartRate: 0, sleep: 0, workouts: 1 });
+    expect(await testDb.select().from(ingestBatches)).toHaveLength(1);
+    const ws = await testDb.select().from(workouts);
+    expect(ws.map((w) => w.type)).toEqual(["Running"]);
+    expect(ws[0]).toMatchObject({ localDate: "2026-12-16", utcOffsetMin: 480, distanceM: 5000 });
+  });
+
+  it("resending the same batch leaves tables unchanged", async () => {
+    await ingest(fixture());
+    const before = await dumpDerived();
+    await ingest(fixture());
+    expect(await dumpDerived()).toEqual(before);
+  });
+
+  it("window-replace removes a sample missing from a newer batch", async () => {
+    await ingest(fixture());
+    const newer = fixture();
+    newer.steps = newer.steps.slice(1);
+    await ingest(newer);
+    const rows = await testDb.select().from(samples);
+    expect(rows.filter((r) => r.metric === "steps")).toHaveLength(2);
+  });
+
+  it("empty metric array leaves that metric untouched", async () => {
+    await ingest(fixture());
+    const newer = fixture();
+    newer.steps = [];
+    delete newer.heartRate;
+    const res = await ingest(newer);
+    expect(res.status).toBe(200);
+    const rows = await testDb.select().from(samples);
+    expect(rows.filter((r) => r.metric === "steps")).toHaveLength(3);
+    expect(rows.filter((r) => r.metric === "heart_rate")).toHaveLength(4);
+  });
+
+  it("malformed item is skipped and the batch still returns 200", async () => {
+    const b = fixture();
+    b.steps.push({ start: "yesterday", end: "today", value: "lots" });
+    const res = await ingest(b);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.skipped.steps).toBe(1);
+    expect(body.accepted.steps).toBe(3);
+  });
+
+  it("timestamp without an offset is skipped", async () => {
+    const b = fixture();
+    b.heartRate.push({ start: "2026-12-17T20:00:00", value: 70 });
+    const body = await (await ingest(b)).json();
+    expect(body.skipped.heartRate).toBe(1);
+    expect(body.accepted.heartRate).toBe(4);
+  });
+
+  it("duplicate sample in one batch is stored once", async () => {
+    const b = fixture();
+    b.steps.push({ ...b.steps[0] });
+    const res = await ingest(b);
+    expect(res.status).toBe(200);
+    const rows = await testDb.select().from(samples);
+    expect(rows.filter((r) => r.metric === "steps")).toHaveLength(3);
+  });
+
+  it("missing window upserts without deleting", async () => {
+    await ingest(fixture());
+    const b = fixture();
+    delete b.window;
+    b.steps = [{ start: "2026-12-17T11:00:00+08:00", end: "2026-12-17T11:10:00+08:00", value: 50 }];
+    const res = await ingest(b);
+    expect(res.status).toBe(200);
+    expect(await testDb.select().from(ingestBatches)).toHaveLength(2);
+    const rows = await testDb.select().from(samples);
+    expect(rows.filter((r) => r.metric === "steps")).toHaveLength(4);
+  });
+});

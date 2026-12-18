@@ -124,6 +124,55 @@ describe("POST /api/ingest", () => {
     expect(rows.map((r) => r.stage).sort()).toEqual(["asleepUnspecified", "awake", "core", "deep", "inBed", "rem"]);
   });
 
+  it("list columns joined with | are split into items", async () => {
+    const b = fixture();
+    b.schemaVersion = 2;
+    b.steps = {
+      start: "2026-12-16T09:00:00+08:00|2026-12-16T18:00:00+08:00",
+      end: "2026-12-16T09:10:00+08:00|2026-12-16T18:10:00+08:00",
+      value: "500|700",
+    };
+    b.heartRate = { start: "2026-12-17T03:00:00+08:00 | 2026-12-17T03:30:00+08:00", value: "58|56" };
+    b.sleep = {
+      start: "2026-12-16T23:30:00+08:00|2026-12-17T01:00:00+08:00",
+      end: "2026-12-17T01:00:00+08:00|2026-12-17T02:00:00+08:00",
+      stage: "Core|Deep",
+    };
+    const body = await (await ingest(b)).json();
+    expect(body.accepted).toEqual({ steps: 2, heartRate: 2, sleep: 2, workouts: 1 });
+    const rows = await testDb.select().from(samples);
+    expect(rows.filter((r) => r.metric === "steps").map((r) => r.value).sort()).toEqual([500, 700]);
+  });
+
+  it("list columns of different lengths skip that metric", async () => {
+    const b = fixture();
+    b.steps = { start: "2026-12-16T09:00:00+08:00|2026-12-16T18:00:00+08:00", end: "2026-12-16T09:10:00+08:00", value: "500|700" };
+    const body = await (await ingest(b)).json();
+    expect(body.accepted.steps).toBe(0);
+    expect(body.skipped.steps).toBe(2);
+    expect(body.accepted.heartRate).toBe(4);
+  });
+
+  it("an empty list column means no items for that metric", async () => {
+    await ingest(fixture());
+    const b = fixture();
+    b.steps = { start: "", end: "", value: "" };
+    const body = await (await ingest(b)).json();
+    expect(body.skipped.steps).toBe(0);
+    const rows = await testDb.select().from(samples);
+    expect(rows.filter((r) => r.metric === "steps")).toHaveLength(3);
+  });
+
+  it("numbers written with digit grouping or a decimal comma are parsed", async () => {
+    const b = fixture();
+    b.steps = { start: "2026-12-16T09:00:00+08:00", end: "2026-12-16T09:10:00+08:00", value: "1,234" };
+    b.heartRate = { start: "2026-12-17T03:00:00+08:00|2026-12-17T03:30:00+08:00", value: "64,5|1 001" };
+    await ingest(b);
+    const rows = await testDb.select().from(samples);
+    expect(rows.find((r) => r.metric === "steps")?.value).toBe(1234);
+    expect(rows.filter((r) => r.metric === "heart_rate").map((r) => r.value).sort((x, y) => x - y)).toEqual([64.5, 1001]);
+  });
+
   it("duplicate sample in one batch is stored once", async () => {
     const b = fixture();
     b.steps.push({ ...b.steps[0] });

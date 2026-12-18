@@ -64,9 +64,34 @@ const instant = z.string().transform((s, ctx) => {
 });
 const finite = z.number().finite();
 
-const stepItem = z.object({ start: instant, end: instant, value: finite.nonnegative() });
+/**
+ * Parses a number Shortcuts wrote as text, tolerating locale formatting: "1,234" (grouping),
+ * "64,5" (decimal comma) and "1 001" (space grouping).
+ */
+export function parseLooseNumber(raw: string): number | null {
+  let s = raw.trim().replace(/[\s\u00a0\u202f']/g, "");
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+  else if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
+  else s = s.replace(",", ".");
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  return Number(s);
+}
+
+const looseNumber = z.union([
+  finite,
+  z.string().transform((s, ctx) => {
+    const n = parseLooseNumber(s);
+    if (n === null) {
+      ctx.addIssue({ code: "custom", message: `not a number: ${s}` });
+      return z.NEVER;
+    }
+    return n;
+  }),
+]);
+
+const stepItem = z.object({ start: instant, end: instant, value: looseNumber.pipe(z.number().nonnegative()) });
 const heartRateItem = z
-  .object({ start: instant, end: instant.optional(), value: finite.positive() })
+  .object({ start: instant, end: instant.optional(), value: looseNumber.pipe(z.number().positive()) })
   .transform((h) => ({ start: h.start, end: h.end ?? h.start, value: h.value }));
 const sleepItem = z.object({ start: instant, end: instant, stage: sleepStage });
 const workoutItem = z
@@ -86,16 +111,37 @@ const envelope = z.object({
   window: z.object({ start: instant, end: instant }).nullish().catch(null),
 });
 
+/**
+ * Accepts a metric either as a list of objects or, as the Shortcut sends it, as an object of
+ * "|"-joined columns ({ start: "a|b", value: "1|2" }), which is zipped into a list of objects.
+ * Columns of different lengths cannot be paired up, so every item counts as skipped.
+ */
+function toItems(raw: unknown): { items: unknown[]; unpaired: number } {
+  if (Array.isArray(raw)) return { items: raw, unpaired: 0 };
+  if (!raw || typeof raw !== "object") return { items: [], unpaired: 0 };
+  const columns = Object.entries(raw as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+    .map(([key, text]) => [key, text.trim() === "" ? [] : text.split("|").map((v) => v.trim())] as const);
+  if (columns.length === 0) return { items: [], unpaired: 0 };
+  const lengths = columns.map(([, values]) => values.length);
+  const longest = Math.max(...lengths);
+  if (lengths.some((n) => n !== longest)) return { items: [], unpaired: longest };
+  const items = Array.from({ length: longest }, (_, i) =>
+    Object.fromEntries(columns.map(([key, values]) => [key, values[i]])),
+  );
+  return { items, unpaired: 0 };
+}
+
 function parseList<T>(
   raw: unknown,
   schema: z.ZodType<T>,
   key: (row: T) => string,
   keep: (row: T) => boolean = () => true,
 ): { rows: T[]; skipped: number } {
-  if (!Array.isArray(raw)) return { rows: [], skipped: 0 };
+  const { items, unpaired } = toItems(raw);
   const byKey = new Map<string, T>();
-  let skipped = 0;
-  for (const item of raw) {
+  let skipped = unpaired;
+  for (const item of items) {
     const r = schema.safeParse(item);
     if (!r.success || !keep(r.data)) {
       skipped++;

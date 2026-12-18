@@ -8,3 +8,6 @@ next-env.d.ts
 .env*.local
 .vercel/
 .DS_Store
+
+# Signed Shortcut builds (regenerate with shortcut/build_shortcut.py)
+shortcut/*.shortcut

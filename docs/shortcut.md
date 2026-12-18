@@ -24,7 +24,18 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 - A Metric you leave out or send as an empty list is left untouched on the server.
 - Workouts: if the *Source is Zepp* filter returns nothing for workouts, send all workouts with a `source` field; the server keeps only Zepp's.
 
-## Building it
+## Ready-made file
+
+`shortcut/build_shortcut.py` generates this Shortcut; the signed file is `shortcut/Sync Health.shortcut` (gitignored, rebuild it with the commands below). It sends steps, heart rate and sleep. Workouts are left out until the Task 0 spike confirms how Zepp workouts appear in Find Health Samples; the server leaves workouts untouched when the list is missing.
+
+```bash
+/usr/bin/python3 shortcut/build_shortcut.py --out /tmp/unsigned.shortcut
+shortcuts sign --mode anyone --input /tmp/unsigned.shortcut --output "shortcut/Sync Health.shortcut"
+```
+
+On import, the iPhone asks for your `INGEST_TOKEN`. After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** and **Source is Zepp**; if the Source row is blank, pick Zepp from its list.
+
+## Building it by hand
 
 Create a new Shortcut called **Sync Health**.
 

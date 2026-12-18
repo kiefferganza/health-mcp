@@ -1,7 +1,7 @@
-import { and, between, eq, sql } from "drizzle-orm";
+import { and, asc, between, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "@/src/db/client";
-import { samples, sleepSegments, workouts } from "@/src/db/schema";
-import type { Metric, ParsedBatch, SampleRow } from "./payload";
+import { ingestBatches, samples, sleepSegments, workouts } from "@/src/db/schema";
+import { parsePayload, type Metric, type ParsedBatch, type SampleRow } from "./payload";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Executor = Db | Tx;
@@ -111,4 +111,31 @@ export async function deriveBatch(tx: Executor, batch: ParsedBatch): Promise<Rec
     sleep: batch.sleep.length,
     workouts: batch.workouts.length,
   };
+}
+
+function earliestStart(batch: ParsedBatch): Date | null {
+  if (batch.window) return batch.window.start;
+  const starts = [...batch.steps, ...batch.heartRate, ...batch.sleep, ...batch.workouts].map((r) => r.start.at);
+  return starts.length ? new Date(Math.min(...starts.map((d) => d.getTime()))) : null;
+}
+
+/**
+ * Rebuilds the derived tables from the retained Ingest Batches, oldest first. Rows that start
+ * before anything the retained batches cover are kept, since no batch can rebuild them.
+ * Returns the number of batches replayed.
+ */
+export async function rederiveAll(db: Db): Promise<number> {
+  const stored = await db.select().from(ingestBatches).orderBy(asc(ingestBatches.receivedAt), asc(ingestBatches.id));
+  const batches = stored.map((b) => parsePayload(b.payload));
+  const bounds = batches.map(earliestStart).filter((d): d is Date => d !== null);
+  if (bounds.length === 0) return 0;
+  const from = new Date(Math.min(...bounds.map((d) => d.getTime())));
+
+  await db.transaction(async (tx) => {
+    await tx.delete(samples).where(gte(samples.startAt, from));
+    await tx.delete(sleepSegments).where(gte(sleepSegments.startAt, from));
+    await tx.delete(workouts).where(gte(workouts.startAt, from));
+    for (const batch of batches) await deriveBatch(tx, batch);
+  });
+  return batches.length;
 }

@@ -13,7 +13,7 @@ import argparse
 import plistlib
 import uuid
 
-DEFAULT_URL = "https://health-mcp-mocha-six.vercel.app/api/ingest"
+DEFAULT_URL = "PASTE_INGEST_URL_HERE"
 TOKEN_PLACEHOLDER = "PASTE_INGEST_TOKEN_HERE"
 ISO_WITH_OFFSET = "yyyy-MM-dd'T'HH:mm:ssXXXXX"
 OBJ = "￼"  # object-replacement character marking a variable inside a text field

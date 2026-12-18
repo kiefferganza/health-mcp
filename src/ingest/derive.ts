@@ -14,6 +14,19 @@ type Window = NonNullable<ParsedBatch["window"]>;
  */
 const inWindow = (column: AnyColumn, w: Window) => and(gt(column, w.start), lte(column, w.end));
 
+/**
+ * The span the batch's heart rate speaks for. The phone caps heart rate (a shorter date filter and
+ * a sample limit, newest first), so it can reach back less far than the batch window. Its span
+ * starts just before its earliest sample, so stored heart rate older than that is kept.
+ * Null when there is no window or no heart rate.
+ */
+function heartRateWindow(batch: ParsedBatch): Window | null {
+  if (!batch.window || !batch.heartRate.length) return null;
+  const earliest = Math.min(...batch.heartRate.map((r) => r.start.at.getTime()));
+  const start = new Date(Math.max(batch.window.start.getTime(), earliest - 1));
+  return { start, end: batch.window.end };
+}
+
 const CHUNK = 1000;
 function chunks<T>(rows: T[]): T[][] {
   const out: T[][] = [];
@@ -59,13 +72,14 @@ async function replaceSamples(
 /**
  * Writes one batch's rows into the derived tables. For every Metric with a non-empty array,
  * rows inside the batch's window are replaced, so samples Zepp edited or deleted are corrected.
+ * Heart rate replaces only from its earliest sample on (see heartRateWindow).
  * An empty or missing array leaves that Metric untouched.
  */
 export async function deriveBatch(tx: Executor, batch: ParsedBatch): Promise<Record<Metric, number>> {
   const { window } = batch;
 
   if (batch.steps.length) await replaceSamples(tx, "steps", batch.steps, window);
-  if (batch.heartRate.length) await replaceSamples(tx, "heart_rate", batch.heartRate, window);
+  if (batch.heartRate.length) await replaceSamples(tx, "heart_rate", batch.heartRate, heartRateWindow(batch));
 
   if (batch.sleep.length) {
     if (window) await tx.delete(sleepSegments).where(inWindow(sleepSegments.startAt, window));
@@ -148,7 +162,13 @@ export async function rederiveAll(db: Db): Promise<number> {
       if (!c) continue;
       const covered = (column: AnyColumn) =>
         and(c.inclusiveStart ? gte(column, c.from) : gt(column, c.from), lte(column, c.to));
-      await tx.delete(samples).where(covered(samples.startAt));
+      await tx.delete(samples).where(and(eq(samples.metric, "steps"), covered(samples.startAt)));
+      if (batch.window) {
+        const hr = heartRateWindow(batch);
+        if (hr) await tx.delete(samples).where(and(eq(samples.metric, "heart_rate"), inWindow(samples.startAt, hr)));
+      } else {
+        await tx.delete(samples).where(and(eq(samples.metric, "heart_rate"), covered(samples.startAt)));
+      }
       await tx.delete(sleepSegments).where(covered(sleepSegments.startAt));
       await tx.delete(workouts).where(covered(workouts.startAt));
     }

@@ -2,6 +2,8 @@
 
 The Shortcut reads the last 7 days of Zepp data from Apple Health and POSTs it to `/api/ingest`. Resending overlapping days is harmless: the server replaces each Metric's rows inside the window, so a missed day fills itself in on the next run.
 
+Heart rate is the exception. Seven days of it stalls the phone, so the heart-rate step asks only for the last 2 days, sorted latest first, limited to 1500 samples. The server replaces stored heart rate only from the earliest heart-rate sample in the upload onward, so older stored heart rate is kept even though the upload's window says 7 days. At one reading a minute, 1500 samples is about a day, so run the Shortcut at least daily or heart-rate gaps stay unfilled.
+
 Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether sleep stages and workouts come through from Zepp on your phone.
 
 ## Payload
@@ -35,7 +37,7 @@ Check [spike-findings.md](spike-findings.md) (Task 0) first: it records whether 
 shortcuts sign --mode anyone --input /tmp/unsigned.shortcut --output "shortcut/Sync Health.shortcut"
 ```
 
-On import, the iPhone asks for your `INGEST_TOKEN` and your ingest URL (`https://<your-app>.vercel.app/api/ingest`). After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** and **Source is Zepp**; if the Source row is blank, pick Zepp from its list.
+On import, the iPhone asks for your `INGEST_TOKEN` and your ingest URL (`https://<your-app>.vercel.app/api/ingest`). After importing, open the Shortcut and check each *Find Health Samples* action shows **Type is ...**, **Start Date is in the last 7 days** (2 days for heart rate, which is also sorted latest first with a limit of 1500) and **Source is Zepp**; if the Source row is blank, pick Zepp from its list.
 
 ## Building it by hand
 

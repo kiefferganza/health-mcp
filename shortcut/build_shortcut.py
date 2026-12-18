@@ -84,8 +84,16 @@ def dict_field(items) -> dict:
 
 # ---- Health ------------------------------------------------------------------------------------
 
-def find_health_samples(uuid_: str, health_type: str) -> dict:
-    """Find Health Samples: Type is <type>, Start Date is in the last 7 days, Source is Zepp."""
+def find_health_samples(uuid_: str, health_type: str, days: int = 7, limit: "int | None" = None) -> dict:
+    """Find Health Samples: Type is <type>, Start Date is in the last <days> days, Source is Zepp.
+
+    With a limit, the newest samples are kept (sorted latest first); otherwise oldest first, no limit.
+    """
+    limits = (
+        {"WFContentItemSortOrder": "Latest First", "WFContentItemLimitEnabled": True, "WFContentItemLimitNumber": limit}
+        if limit
+        else {"WFContentItemSortOrder": "Oldest First", "WFContentItemLimitEnabled": False}
+    )
     return action(
         "filter.health.quantity",
         UUID=uuid_,
@@ -108,7 +116,7 @@ def find_health_samples(uuid_: str, health_type: str) -> dict:
                         "Operator": 1001,  # is in the last
                         "Property": "Start Date",
                         "Removable": True,
-                        "Values": {"Number": "7", "Unit": 16},  # 16 = days (NSCalendarUnitDay)
+                        "Values": {"Number": str(days), "Unit": 16},  # 16 = days (NSCalendarUnitDay)
                     },
                     {
                         "Bounded": True,
@@ -122,8 +130,7 @@ def find_health_samples(uuid_: str, health_type: str) -> dict:
             "WFSerializationType": "WFContentPredicateTableTemplate",
         },
         WFContentItemSortProperty="Start Date",
-        WFContentItemSortOrder="Oldest First",
-        WFContentItemLimitEnabled=False,
+        **limits,
     )
 
 
@@ -142,15 +149,16 @@ def column(find_id: str, aggr: list) -> tuple[dict, str]:
     )
 
 
-def metric_block(health_type: str, columns) -> tuple[list, dict]:
+def metric_block(health_type: str, columns, days: int = 7, limit: "int | None" = None) -> tuple[list, dict]:
     """Find samples, then one Combine Text per column. No per-sample loop, so it stays fast.
 
     columns: (json_key, aggrandizements). Returns (actions, {json_key: combine uuid}).
     """
     find_id = new_id()
+    scope = f"the newest {limit} Zepp samples from the last {days} days" if limit else f"Zepp samples from the last {days} days"
     acts = [
-        action("comment", WFCommentActionText=f"{health_type}: Zepp samples from the last 7 days, one |-joined column per field."),
-        find_health_samples(find_id, health_type),
+        action("comment", WFCommentActionText=f"{health_type}: {scope}, one |-joined column per field."),
+        find_health_samples(find_id, health_type, days, limit),
     ]
     ids = {}
     for key, aggr in columns:
@@ -177,7 +185,9 @@ def build(url: str) -> dict:
     value = [prop("Value")]
 
     steps, steps_ids = metric_block("Steps", [("start", start), ("end", end), ("value", value)])
-    heart, heart_ids = metric_block("Heart Rate", [("start", start), ("value", value)])
+    # Heart rate is capped: 7 days of it stalls the phone. The server only replaces stored heart rate
+    # from the earliest sample sent, so the older days are kept.
+    heart, heart_ids = metric_block("Heart Rate", [("start", start), ("value", value)], days=2, limit=1500)
     sleep, sleep_ids = metric_block("Sleep", [("start", start), ("end", end), ("stage", value)])
 
     now_iso = output_ref(now_id, "Date", [iso_date()])

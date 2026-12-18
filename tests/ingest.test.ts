@@ -68,6 +68,17 @@ describe("POST /api/ingest", () => {
     expect(rows.filter((r) => r.metric === "steps")).toHaveLength(2);
   });
 
+  it("heart rate covering less than the window keeps older stored heart rate", async () => {
+    const week = fixture();
+    week.heartRate.unshift({ start: "2026-12-13T09:00:00+08:00", value: 70 });
+    await ingest(week);
+    const short = fixture(); // same 7-day window, heart rate only from 2026-12-17
+    short.heartRate = short.heartRate.filter((h: Batch) => h.value !== 80);
+    await ingest(short);
+    const hr = (await testDb.select().from(samples)).filter((r) => r.metric === "heart_rate");
+    expect(hr.map((r) => r.value).sort()).toEqual([56, 58, 70, 95]);
+  });
+
   it("a sample exactly at the window start survives a batch that does not resend it", async () => {
     const b = fixture();
     b.steps = [{ start: "2026-12-11T00:00:00+08:00", end: "2026-12-11T00:10:00+08:00", value: 33 }];

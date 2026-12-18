@@ -56,6 +56,22 @@ describe("rederive", () => {
 describe("rederive coverage", () => {
   beforeEach(resetDb);
 
+  it("rederive keeps heart rate older than a batch's own heart rate", async () => {
+    // From a pruned batch: inside the retained batch's window, before its first heart-rate sample.
+    await testDb.insert(samples).values({
+      metric: "heart_rate",
+      startAt: new Date("2026-12-13T01:00:00Z"),
+      endAt: new Date("2026-12-13T01:00:00Z"),
+      value: 66,
+      utcOffsetMin: 480,
+      localDate: "2026-12-13",
+    });
+    await ingest(fixture());
+    await rederiveAll(testDb);
+    const rows = await testDb.select().from(samples);
+    expect(rows.find((r) => r.metric === "heart_rate" && r.value === 66)).toBeDefined();
+  });
+
   it("rederive keeps rows between retained batch windows", async () => {
     const early = fixture();
     early.window = { start: "2026-12-01T00:00:00+08:00", end: "2026-12-05T00:00:00+08:00" };
